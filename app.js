@@ -1,40 +1,94 @@
-const names=['Jack Howard','Hollie Rochon','Jazmin Rochon','Romeo Rochon','Logan Schiller','Josie Schiller','Jocelyn Rochon']
-const first=names.map(n=>n.split(' ')[0])
+const first=['Jack','Hollie','Jazmin','Romeo','Logan','Josie','Jocelyn']
 const days=['Thu','Fri','Sat','Sun'], meals=['Breakfast','Lunch','Dinner']
 const $=id=>document.getElementById(id)
-const key='www-2027'
-let me, data=Array(84).fill(0)
-// Signed timestamps keep removals when an older link is opened.
-function merge(values){
-  if(!Array.isArray(values)||values.length!==84)return
-  values.forEach((v,i)=>{
-    if(Number.isSafeInteger(v)&&Math.abs(v)<=Date.now()+300000&&Math.abs(v)>Math.abs(data[i]))data[i]=v
+const host='https://wild-wilderness-meals-2027.peacefulchord4.chatgpt.site'
+const api=(location.hostname.endsWith('.github.io') ? host : location.origin)+'/api/meals'
+let credentials, me, saving=false, polling=false
+const data=Array(84).fill(0), revisions=Array(84).fill(0)
+
+async function request(action, fields={}){
+  const response=await fetch(api,{
+    method:'POST',cache:'no-store',signal:AbortSignal.timeout(12000),
+    body:JSON.stringify({...credentials,action,...fields})
   })
+  if(response.status===403) throw new Error('denied')
+  if(!response.ok && response.status!==409) throw new Error('unavailable')
+  const sheet=await response.json()
+  if(!Array.isArray(sheet.rows)) throw new Error('unavailable')
+  return {...sheet, conflict:response.status===409}
 }
-function read(){
-  try{merge(JSON.parse(localStorage.getItem(key)))}catch{}
+
+// Polls and edits can finish out of order. Only accept newer cell revisions.
+function apply(sheet,initial=false){
+  let changed=initial
+  for(const row of sheet.rows){
+    const i=row.guest*12+row.slot
+    if(row.revision<=revisions[i]) continue
+    revisions[i]=row.revision
+    data[i]=row.cooking
+    changed=true
+  }
+  if(changed) render()
+  $('sync').textContent='Shared schedule · Updates automatically'
 }
-function save(){
-  try{localStorage.setItem(key,JSON.stringify(data))}
-  catch{$('status').textContent='Storage unavailable. Copy a link before leaving.'}
+
+// Display earlier local picks as a reminder, never silently overwrite a shared edit.
+function previousPicks(){
+  let local=[]
+  try{local=JSON.parse(localStorage.getItem('www-2027'))||[]}catch{}
+  const old=location.hash.startsWith('#sheet=')?
+    location.hash.slice(7).split('.').map(x=>parseInt(x,36)):[]
+  if(old.length) history.replaceState(null,'',location.pathname)
+  const picks=[]
+  for(let slot=0;slot<12;slot++){
+    const i=me*12+slot
+    const v=Math.abs(old[i]||0)>Math.abs(local[i]||0)?old[i]:local[i]
+    if(v>0 && !revisions[i]) picks.push(days[Math.floor(slot/3)]+' '+meals[slot%3])
+  }
+  $('previous').hidden=!picks.length
+  $('previous').textContent='Your old device-only picks: '+picks.join(', ')+'. Tap those meals below to confirm them for everyone.'
 }
-read()
-if(location.hash.startsWith('#sheet=')){
-  merge(location.hash.slice(7).split('.').map(x=>parseInt(x,36)))
-  save()
-  history.replaceState(null,'',location.pathname+location.search)
-}
-document.querySelector('form').onsubmit=e=>{
+
+const form=document.querySelector('form')
+form.onsubmit=async e=>{
   e.preventDefault()
-  me=names.indexOf($('guest').value)
-  if(me<0){$('error').textContent='Use your exact first and last name, including capitals and one space, like John Doe.';return}
-  $('gate').hidden=true
-  $('board').hidden=false
-  $('out').textContent=first[me]+' · Sign out'
-  render()
+  const submit=form.querySelector('button')
+  if(submit.disabled)return
+  submit.disabled=true
+  $('error').textContent='Checking your pass…'
+  credentials={name:$('guest').value,pin:$('pin').value}
+  try{
+    const sheet=await request('read')
+    me=sheet.guest
+    apply(sheet,true)
+    form.reset()
+    $('gate').hidden=true
+    $('board').hidden=false
+    $('out').textContent=first[me]+' · Sign out'
+    $('info').textContent='Everyone uses this link. Share the PIN separately.'
+    setInterval(refresh,10000)
+    document.addEventListener('visibilitychange',refresh)
+  }catch(err){
+    credentials=null
+    $('error').textContent=err.message==='denied'?
+      'Check your trip PIN and exact name, including capitals and one space, like John Doe.':
+      'Could not reach the schedule. Try again.'
+    if(location.hostname.endsWith('.github.io') && err.message!=='denied'){
+      const link=document.createElement('a')
+      link.href=host
+      link.textContent='Open the schedule directly'
+      $('error').append(' ',link)
+    }
+  }finally{submit.disabled=false}
 }
 $('out').onclick=()=>location.reload()
-window.onstorage=()=>{read();if(me>=0)render()}
+async function refresh(){
+  if(document.hidden || saving || polling)return
+  polling=true
+  try{apply(await request('read'))}
+  catch{$('sync').textContent='Connection lost · Showing the last schedule. Retrying…'}
+  finally{polling=false}
+}
 function render(){
   let covered=0
   $('grid').innerHTML=days.map((day,d)=>{
@@ -54,25 +108,32 @@ function render(){
       const label=person+' · '+days[Math.floor(i/3)]+' '+meals[i%3]+(v>0?' · Cooking':' · Free')
       return `<i role="img" aria-label="${label}" title="${label}" class="${v>0?'on':''}" style="--bar:hsl(${p*49} 80% 65%)"></i>`
     }).join('')).join('')
-  $('info').textContent='Saved on this device. Open the latest group link, make your picks, then send a fresh link to the group. Links merge when opened.'
+  previousPicks()
 }
-$('grid').onclick=e=>{
+$('grid').onclick=async e=>{
   const button=e.target.closest('button')
-  if(!button)return
-  read()
-  const slot=Number(button.dataset.slot), i=me*12+slot
-  data[i]=(button.getAttribute('aria-pressed')==='true'?-1:1)*Math.max(Date.now(),Math.abs(data[i])+1)
-  save()
-  render()
-  document.querySelector('[data-slot="'+slot+'"]').focus({preventScroll:true})
-  $('status').textContent='Changes saved here. Copy a new link to share.'
+  if(!button || saving)return
+  const slot=Number(button.dataset.slot)
+  const cooking=button.getAttribute('aria-pressed')!=='true'
+  saving=true
+  $('sync').textContent='Saving…'
+  $('status').textContent=''
+  for(const b of document.querySelectorAll('.slot')) b.disabled=true
+  try{
+    const sheet=await request('set',{slot,cooking,revision:revisions[me*12+slot]})
+    apply(sheet)
+    if(sheet.conflict) $('sync').textContent='Someone changed this pick. Review the latest schedule and try again.'
+  }catch{
+    $('sync').textContent='Could not confirm your change. Checking again…'
+    $('status').textContent='Check your meal once the schedule reconnects.'
+  }finally{
+    saving=false
+    for(const b of document.querySelectorAll('.slot')) b.disabled=false
+    document.querySelector('[data-slot="'+slot+'"]').focus({preventScroll:true})
+  }
 }
 $('share').onclick=async()=>{
-  read()
-  const link=location.href.split('#')[0]+'#sheet='+data.map(v=>v.toString(36)).join('.')
-  try{await navigator.clipboard.writeText(link);$('status').textContent='Link copied! Paste it into the group chat.'}
+  const link=location.origin+location.pathname
+  try{await navigator.clipboard.writeText(link);$('status').textContent='Link copied! Share the PIN separately.'}
   catch{prompt('Copy this link for the group',link)}
-}
-window.onhashchange=()=>{
-  if(location.hash.startsWith('#sheet='))location.reload()
 }
