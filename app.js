@@ -6,6 +6,8 @@ const api=(location.hostname.endsWith('.github.io') ? host : location.origin)+'/
 let credentials, me, saving=false, polling=false
 const data=Array(84).fill(0), revisions=Array(84).fill(0)
 
+const dishes=Array(84).fill(''), groups=Array(84).fill(false)
+const personal=Array(84).fill(''), personalRevisions=Array(84).fill(0)
 const modes=Array(12).fill('cook'), planRevisions=Array(12).fill(0)
 const labels={out:'Eating out',own:'Own food'}
 
@@ -29,6 +31,15 @@ function apply(sheet,initial=false){
     if(row.revision<=revisions[i]) continue
     revisions[i]=row.revision
     data[i]=row.cooking
+    dishes[i]=row.dish
+    groups[i]=Boolean(row.cooking && row.feeds_all)
+    changed=true
+  }
+  for(const row of sheet.personal){
+    const i=row.guest*12+row.slot
+    if(row.revision<=personalRevisions[i]) continue
+    personalRevisions[i]=row.revision
+    personal[i]=row.dish
     changed=true
   }
   for(const plan of sheet.plans){
@@ -52,7 +63,7 @@ function previousPicks(){
   for(let slot=0;slot<12;slot++){
     const i=me*12+slot
     const v=Math.abs(old[i]||0)>Math.abs(local[i]||0)?old[i]:local[i]
-    if(v>0 && !revisions[i] && modes[slot]==='cook') picks.push(days[Math.floor(slot/3)]+' '+meals[slot%3])
+    if(v>0 && !revisions[i] && modes[slot]==='cook' && owner(slot)<0) picks.push(days[Math.floor(slot/3)]+' '+meals[slot%3])
   }
   $('previous').hidden=!picks.length
   $('previous').textContent='Your old device-only picks: '+picks.join(', ')+'. Tap those meals below to confirm them for everyone.'
@@ -98,65 +109,123 @@ async function refresh(){
   catch{$('sync').textContent='Connection lost · Showing the last schedule. Retrying…'}
   finally{polling=false}
 }
+function escapeText(value){
+  return value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+}
+function owner(slot){
+  return first.findIndex((_,p)=>groups[p*12+slot])
+}
+function hasDish(slot,p){
+  const i=p*12+slot
+  return modes[slot]==='own' ? Boolean(personal[i]) : Boolean(data[i])
+}
+function dishText(slot,p){
+  const i=p*12+slot
+  return escapeText(modes[slot]==='own' ? personal[i] : dishes[i] || 'Dish TBD')
+}
+function when(slot){
+  return days[Math.floor(slot/3)]+' '+(7+Math.floor(slot/3))+' · '+meals[slot%3]
+}
 function render(){
   let covered=0
   $('grid').innerHTML=days.map((day,d)=>{
-    const buttons=meals.map((meal,m)=>{
-      const slot=d*3+m
-      const cooks=first.filter((_,p)=>data[p*12+slot]>0)
-      const mode=modes[slot]
-      const when=day+' '+(d+7)+' '+meal
-      if(cooks.length || mode!=='cook')covered++
-      const mine=cooks.includes(first[me])
-      const signup=mode==='cook'
-        ? `<button data-slot="${slot}" data-action="cook" aria-pressed="${mine}" class="slot ${mine?'mine':''}">${meal}<span>${cooks.join(', ')||'Open'}</span>${mine?'✓ Leave':cooks.length?'+ Join':'+ Sign up'}</button>`
-        : `<div class="slot ${mode}"><b>${meal}</b><span>${mode==='out'?'Eating out':'Everyone handles their own food'}</span></div>`
-      const switches=Object.entries(labels).map(([key,label])=>
-        `<button role="switch" aria-checked="${mode===key}" aria-label="${label} · ${when}" class="switch ${mode===key?key:''}" data-slot="${slot}" data-action="${key}">${label}</button>`
+    const cards=meals.map((meal,m)=>{
+      const slot=d*3+m, mode=modes[slot], cook=owner(slot)
+      const mine=hasDish(slot,me)
+      const contributions=first.flatMap((person,p)=>hasDish(slot,p)?[person+' · '+dishText(slot,p)]:[])
+      if(contributions.length || mode!=='cook')covered++
+      const locked=cook>=0 && cook!==me
+      const summary=mode==='out'?'Eating out':mode==='own'?'Everyone makes their own meal':
+        cook>=0?first[cook]+' is cooking for everyone':contributions.length?'Shared dishes':'Open'
+      const body=`<b>${meal}</b><span>${summary}</span>`+
+        (mode==='out'?'':contributions.map(text=>`<span>${text}</span>`).join(''))
+      const tone=cook>=0?'group':mode==='cook'&&mine?'mine':mode
+      const signup=mode==='out'||locked
+        ? `<div class="slot ${tone}">${body}</div>`
+        : `<button class="slot ${tone}" data-slot="${slot}" data-action="edit">${body}${mine?'Edit my dish':mode==='own'?'+ My own meal':'+ Sign up'}</button>`
+      const switches=cook>=0?'':Object.entries(labels).map(([key,label])=>
+        `<button role="switch" aria-checked="${mode===key}" aria-label="${label} · ${when(slot)}" class="switch ${mode===key?key:''}" data-slot="${slot}" data-action="${key}">${label}</button>`
       ).join('')
-      return `<div class="meal" role="group" aria-label="${when}">${signup}${switches}</div>`
+      return `<div class="meal" role="group" aria-label="${when(slot)}">${signup}${switches}</div>`
     })
-    return '<div><h3>'+day+' '+(d+7)+'</h3>'+buttons.join('')+'</div>'
+    return '<div><h3>'+day+' '+(d+7)+'</h3>'+cards.join('')+'</div>'
   }).join('')
-  $('count').textContent=covered+' of 12 meals covered · '+(covered===12?'Time for the lazy river!':'Team up or take a meal solo.')
-  $('chart').innerHTML='<div></div>'+days.map((d,i)=>'<b style="grid-column:span 3">'+d+' '+(7+i)+'</b>').join('')+
-    '<div></div>'+'BLDBLDBLDBLD'.split('').map(x=>'<div>'+x+'</div>').join('')+
-    '<strong>Plan</strong>'+modes.map((mode,i)=>{
-      const label=days[Math.floor(i/3)]+' '+meals[i%3]+' · '+(labels[mode]||'Group cooking')
-      return `<i class="plan ${mode}" role="img" aria-label="${label}" title="${label}">${mode==='out'?'E':mode==='own'?'O':'·'}</i>`
-    }).join('')+
-    first.map((person,p)=>'<strong>'+person+'</strong>'+data.slice(p*12,p*12+12).map((v,i)=>{
-      if(modes[i]!=='cook') return '<i class="paused" aria-hidden="true"></i>'
-      const label=person+' · '+days[Math.floor(i/3)]+' '+meals[i%3]+(v>0?' · Cooking':' · Free')
-      return `<i role="img" aria-label="${label}" title="${label}" class="${v>0?'on':''}" style="--bar:hsl(${p*49} 80% 65%)"></i>`
+  $('count').textContent=covered+' of 12 meals planned'+(covered===12?' · Time for the lazy river!':'')
+  const plans=modes.map((mode,i)=>{
+    const cook=owner(i)
+    const label=cook>=0?first[cook]+' cooks for all':mode==='own'?'Make your own':mode==='out'?'Eating out':'Shared dishes'
+    return `<div class="plan ${cook>=0?'group':mode}">${label}</div>`
+  })
+  $('chart').innerHTML='<strong>Day</strong>'+days.map((d,i)=>'<b style="grid-column:span 3">'+d+' '+(7+i)+'</b>').join('')+
+    '<strong>Meal</strong>'+modes.map((_,i)=>'<div>'+meals[i%3]+'</div>').join('')+
+    '<strong>Plan</strong>'+plans.join('')+
+    first.map((person,p)=>'<strong>'+person+'</strong>'+modes.map((mode,i)=>{
+      const cook=owner(i)
+      const label=person+' · '+when(i)
+      if(mode==='out'||(cook>=0 && cook!==p))
+        return `<div class="cell paused" aria-label="${label} · No signup needed">—</div>`
+      const active=hasDish(i,p)
+      const text=active?dishText(i,p):mode==='own'?'Own meal':''
+      return `<div class="cell ${active?'on':''}" style="--bar:hsl(${p*49} 75% 84%)">${text}</div>`
     }).join('')).join('')
   previousPicks()
 }
-$('grid').onclick=async e=>{
-  const button=e.target.closest('button')
-  if(!button || saving)return
-  const slot=Number(button.dataset.slot)
-  const action=button.dataset.action
-  const isSignup=action==='cook'
-  const fields=isSignup
-    ? {slot,cooking:button.getAttribute('aria-pressed')!=='true',revision:revisions[me*12+slot]}
-    : {slot,mode:modes[slot]===action?'cook':action,revision:planRevisions[slot]}
+
+let editing
+function openEntry(slot){
+  const i=me*12+slot, mode=modes[slot], own=mode==='own'
+  const others=first.some((_,p)=>p!==me && hasDish(slot,p))
+  editing={slot,mode,revision:own?personalRevisions[i]:revisions[i]}
+  $('mealTitle').textContent=when(slot)
+  $('dayTitle').textContent=own?'MY OWN FOOD':'MEAL SIGNUP'
+  $('dish').value=own?personal[i]:dishes[i]
+  $('groupOption').hidden=own
+  $('group').checked=!own && groups[i]
+  $('group').disabled=own || others
+  $('explain').textContent=own?'Everyone makes their own food. This dish is just for you.':
+    others?'Others have signed up. You can add a dish to share. To cook for everyone, you need to be the only cook.':
+    'Check this to cover the whole meal and close signups. Leave it unchecked to share a dish with other cooks.'
+  $('remove').hidden=!hasDish(slot,me)
+  $('editError').textContent=''
+  $('editor').showModal()
+}
+async function saveChange(action,fields){
+  if(saving)return
   saving=true
   $('sync').textContent='Saving…'
   $('status').textContent=''
-  for(const b of document.querySelectorAll('#grid button')) b.disabled=true
+  for(const b of document.querySelectorAll('#grid button,#editor button')) b.disabled=true
   try{
-    const sheet=await request(isSignup?'set':'plan',fields)
+    const sheet=await request(action,fields)
     apply(sheet)
-    if(sheet.conflict) $('sync').textContent='Someone changed this pick. Review the latest schedule and try again.'
+    if(sheet.conflict){
+      $('sync').textContent='This meal changed. Check the latest plan before trying again.'
+      $('status').textContent=$('sync').textContent
+    }
+    if($('editor').open) $('editor').close()
   }catch{
     $('sync').textContent='Could not confirm your change. Checking again…'
+    $('editError').textContent='Could not save. Check your connection and try again.'
     $('status').textContent='Check your meal once the schedule reconnects.'
   }finally{
     saving=false
-    for(const b of document.querySelectorAll('#grid button')) b.disabled=false
-    document.querySelector(`[data-slot="${slot}"][data-action="${action}"]`)?.focus({preventScroll:true})
+    for(const b of document.querySelectorAll('#grid button,#editor button')) b.disabled=false
   }
+}
+$('grid').onclick=e=>{
+  const button=e.target.closest('button')
+  if(!button || saving)return
+  const slot=Number(button.dataset.slot), action=button.dataset.action
+  if(action==='edit')return openEntry(slot)
+  return saveChange('plan',{slot,mode:modes[slot]===action?'cook':action,revision:planRevisions[slot]})
+}
+$('cancel').onclick=()=>$('editor').close()
+$('remove').onclick=()=>saveChange('set',{...editing,cooking:false})
+$('entry').onsubmit=e=>{
+  e.preventDefault()
+  const dish=$('dish').value.trim()
+  if(!dish){$('editError').textContent='Enter a dish to save your signup.';return}
+  return saveChange('set',{...editing,cooking:true,dish,group:$('group').checked})
 }
 $('share').onclick=async()=>{
   const link=location.origin+location.pathname

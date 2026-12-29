@@ -58,6 +58,28 @@ button:disabled{opacity:.65;cursor:wait}
 #chart .paused{background:#f2f1e9}
 @media(max-width:390px){#grid{gap:8px}.switch{font-size:13px;padding:5px 6px}}
 @media(max-width:340px){#grid{grid-template-columns:1fr}}
+[hidden]{display:none!important}
+dialog{width:min(92vw,390px);border:3px solid;border-radius:22px;box-shadow:0 6px #092f51;background:#fffced;color:inherit;padding:24px}
+dialog::backdrop{background:#06264199}
+#entry{border:0;padding:0;margin:0}
+#entry h2{margin:8px 0 22px}
+#groupOption{display:flex;align-items:center;gap:10px;cursor:pointer}
+#group{width:22px;height:22px;accent-color:#087467;margin:0}
+#explain,#editError{font-size:14px;font-weight:500}
+#editError,#remove{color:#a83121}
+.actions{display:flex;gap:8px;margin-top:8px}
+.actions button{background:white;font-size:14px;padding:10px}
+.slot{overflow-wrap:anywhere}
+.group,#chart .group{background:#a2f2d9}
+#timeline{overflow-x:auto;max-width:100%;padding-bottom:8px}
+#chart{grid-template-columns:70px repeat(12,minmax(98px,1fr));align-items:stretch;font-size:13px;margin:0;gap:3px}
+#chart strong{position:sticky;left:0;background:#fffced;display:flex;align-items:center;z-index:1}
+#chart b,#chart .plan,#chart .cell{display:grid;place-items:center;padding:7px 4px;border-radius:6px;overflow-wrap:anywhere;min-width:0}
+#chart .cell{min-height:40px;background:#eef5f2;line-height:1.3}
+#chart .cell.on{background:var(--bar);font-weight:650;border:1px solid #092f5130}
+#chart .cell.paused{background:repeating-linear-gradient(135deg,#d2d7da 0 5px,#dbe0e1 5px 10px);color:#626e76}
+#chart .plan{font-weight:750;line-height:1.25}
+#chart .cook{background:#d5eff7}
 </style>
 <main>
 <section id="gate">
@@ -77,16 +99,32 @@ button:disabled{opacity:.65;cursor:wait}
 <h2>Who's cooking?</h2>
 <div id=count></div>
 <p id=sync role=status></p>
-<p class="hint">Switches change the meal for everyone. Turn both off to bring back the cooking signups.</p>
+<p class="hint">Sign up to contribute a dish or cook for everyone. With <b>Own food</b>, each person makes their own meal.</p>
 <p id=previous hidden></p>
 <div id=grid></div>
 <h2>Kitchen timeline</h2>
-<small>B Breakfast · L Lunch · D Dinner</small>
-<div class="legend"><span class="out">E</span> Eating out <span class="own">O</span> Own food</div>
-<div id=chart></div>
+<p class="hint">Scroll across to see all four days. Gray cells mean no signup is needed.</p>
+<div id="timeline" tabindex="0" role="region" aria-label="Meal timeline"><div id="chart"></div></div>
 <footer><span id=info></span><button id=share>Copy signup link</button></footer>
 <p id=status role=status></p>
 </section>
 </main>
-<script src="app.js?v=3"></script>
+<dialog id="editor" aria-labelledby="mealTitle">
+  <form id="entry">
+    <small id="dayTitle"></small>
+    <h2 id="mealTitle"></h2>
+    <label>What are you making?
+      <input id="dish" required maxlength="80" placeholder="Blueberry pancakes" autofocus>
+    </label>
+    <label id="groupOption"><input type="checkbox" id="group"> Cooking for everyone</label>
+    <p id="explain"></p>
+    <p id="editError" role="alert"></p>
+    <button id="save">Save dish</button>
+    <div class="actions">
+      <button type="button" id="cancel">Cancel</button>
+      <button type="button" id="remove">Remove my dish</button>
+    </div>
+  </form>
+</dialog>
+<script src="app.js?v=4"></script>
 </html>
