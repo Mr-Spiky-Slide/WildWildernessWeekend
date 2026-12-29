@@ -6,6 +6,7 @@ import worker from './worker/index.js'
 
 const sql = new DatabaseSync(':memory:')
 sql.exec(readFileSync('drizzle/0000_signups.sql','utf8'))
+sql.exec(readFileSync('drizzle/0001_meal_plans.sql','utf8'))
 const DB = {
   prepare(query) {
     const statement = sql.prepare(query)
@@ -16,16 +17,16 @@ const DB = {
       all:()=>({results:statement.all()})
     }
   },
-  batch:([write,read])=>[write.run(),read.all()]
+  batch:queries=>queries.map(q=>q.run ? q.run() : q.all())
 }
 const origin = 'https://mr-spiky-slide.github.io'
 const post = (body, from=origin) => worker.fetch(new Request('https://example.com/api/meals',
   {headers:{Origin:from}, method:'POST',body:JSON.stringify({pin:'test-only',...body})}), {DB,TRIP_PIN:'test-only'})
 const start = {name:'Jack Howard',action:'set',slot:0,cooking:true,revision:0}
-test('exact names, origin, slot and revision checks',async()=>{
+test('guest names, origin, slot and revision checks',async()=>{
   for (const pin of [undefined, '', 'wrong', 1])
     assert.equal((await post({...start,pin})).status,403)
-  for (const name of ['John Doe','jack Howard','Jack  Howard','Jack Howard '])
+  for (const name of ['John Doe','j','Jack Other',null,42,''])
     assert.equal((await post({...start,name})).status,403)
   assert.equal((await post(start,'https://invalid.example')).status,403)
   for (const patch of [{slot:12},{slot:-1},{slot:0.5},{revision:-1},{cooking:1}])
@@ -44,4 +45,30 @@ test('two guests can join, leave and recover from stale edits',async()=>{
   assert.equal(rows.length,2)
   assert.deepEqual(rows.filter(row=>row.cooking).map(row=>row.guest),[5])
   assert.equal((await post({...start,revision:2})).status,200)
+})
+test('first names preserve all seven IDs, ignoring case and surrounding spaces',async()=>{
+  for (const [guest,name] of ['jack','HoLLie','Jazmin','ROMEO',' logan ','josie','Jocelyn'].entries()){
+    const res=await post({name,action:'read'})
+    assert.equal((await res.json()).guest,guest)
+  }
+})
+test('meal plans are shared, versioned, and preserve cooks while paused',async()=>{
+  const pick={...start,slot:11}
+  assert.equal((await post(pick)).status,200)
+  const plan={name:'hollie',action:'plan',slot:11,mode:'out',revision:0}
+  for(const patch of [{mode:'other'},{slot:12},{revision:null}]){
+    assert.equal((await post({...plan,...patch})).status,400)
+  }
+  assert.equal((await post(plan)).status,200)
+  const read=async()=> (await post({name:'jack',action:'read'})).json()
+  assert.deepEqual((await read()).plans,[{slot:11,mode:'out',revision:1}])
+  assert.equal((await post({...pick,name:'josie'})).status,409)
+  assert.equal((await post({...plan,mode:'own'})).status,409)
+  assert.equal((await post({...plan,mode:'own',revision:1})).status,200)
+  assert.equal((await read()).plans[0].mode,'own')
+  assert.equal((await post({...pick,cooking:false,revision:1})).status,409)
+  assert.equal((await post({...plan,mode:'cook',revision:2})).status,200)
+  const sheet=await read()
+  assert.equal(sheet.plans[0].mode,'cook')
+  assert.equal(sheet.rows.find(r=>r.slot===11).cooking,1)
 })

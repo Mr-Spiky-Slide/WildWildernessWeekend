@@ -42,6 +42,22 @@ label{display:block;margin-bottom:14px}
 button:disabled{opacity:.65;cursor:wait}
 #sync,#previous{font-size:14px}
 #previous{padding:12px;background:#fff0b9;border-radius:10px}
+.hint,.legend{font-size:14px}
+.meal{background:white;border:2px solid;border-radius:14px;margin-top:12px;overflow:hidden;box-shadow:0 3px #092f51}
+.meal .slot{margin:0;border:none;border-radius:0;box-shadow:none;display:block;min-height:92px;padding:10px}
+.meal button:focus-visible{outline:3px solid #195da2;outline-offset:-4px}
+.switch{width:100%;display:flex;align-items:center;justify-content:space-between;gap:4px;padding:6px 9px;min-height:42px;border:0;border-top:1px solid #cbe1e5;border-radius:0;box-shadow:none;font-size:14px;text-align:left}
+.switch::after{content:"";flex:none;width:32px;height:18px;border-radius:20px;background:radial-gradient(circle at 9px 9px,white 6px,transparent 7px),#607689}
+.switch[aria-checked=true]::after{background:radial-gradient(circle at 23px 9px,white 6px,transparent 7px),#092f51}
+.out,#chart .out{background:#ffda74}
+.own,#chart .own{background:#ccbcff}
+.legend{display:flex;align-items:center;gap:6px;margin-top:10px}
+.legend span,#chart .plan{border-radius:4px;font-weight:800;line-height:20px;text-align:center}
+.legend span{width:20px}
+#chart .plan{font-style:normal}
+#chart .paused{background:#f2f1e9}
+@media(max-width:390px){#grid{gap:8px}.switch{font-size:13px;padding:5px 6px}}
+@media(max-width:340px){#grid{grid-template-columns:1fr}}
 </style>
 <main>
 <section id="gate">
@@ -50,7 +66,7 @@ button:disabled{opacity:.65;cursor:wait}
 <h1>Wild<br>Wilderness<br><em>Weekend</em></h1>
 <b>Thu, Jan 7 – Sun, Jan 10, 2027</b>
 <form>
-<label>First and last name<input required id="guest" placeholder="John Doe" autocomplete="name" autocapitalize="words"></label>
+<label>First name<input required id="guest" placeholder="John" autocomplete="given-name" autocapitalize="words"></label>
 <label>Trip PIN<input required id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Shared PIN"></label>
 <p role=alert id=error></p>
 <button>Grab my pass →</button>
@@ -61,14 +77,16 @@ button:disabled{opacity:.65;cursor:wait}
 <h2>Who's cooking?</h2>
 <div id=count></div>
 <p id=sync role=status></p>
+<p class="hint">Switches change the meal for everyone. Turn both off to bring back the cooking signups.</p>
 <p id=previous hidden></p>
 <div id=grid></div>
 <h2>Kitchen timeline</h2>
 <small>B Breakfast · L Lunch · D Dinner</small>
+<div class="legend"><span class="out">E</span> Eating out <span class="own">O</span> Own food</div>
 <div id=chart></div>
 <footer><span id=info></span><button id=share>Copy signup link</button></footer>
 <p id=status role=status></p>
 </section>
 </main>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </html>

@@ -6,6 +6,9 @@ const api=(location.hostname.endsWith('.github.io') ? host : location.origin)+'/
 let credentials, me, saving=false, polling=false
 const data=Array(84).fill(0), revisions=Array(84).fill(0)
 
+const modes=Array(12).fill('cook'), planRevisions=Array(12).fill(0)
+const labels={out:'Eating out',own:'Own food'}
+
 async function request(action, fields={}){
   const response=await fetch(api,{
     method:'POST',cache:'no-store',signal:AbortSignal.timeout(12000),
@@ -28,6 +31,12 @@ function apply(sheet,initial=false){
     data[i]=row.cooking
     changed=true
   }
+  for(const plan of sheet.plans){
+    if(plan.revision<=planRevisions[plan.slot]) continue
+    planRevisions[plan.slot]=plan.revision
+    modes[plan.slot]=plan.mode
+    changed=true
+  }
   if(changed) render()
   $('sync').textContent='Shared schedule · Updates automatically'
 }
@@ -43,7 +52,7 @@ function previousPicks(){
   for(let slot=0;slot<12;slot++){
     const i=me*12+slot
     const v=Math.abs(old[i]||0)>Math.abs(local[i]||0)?old[i]:local[i]
-    if(v>0 && !revisions[i]) picks.push(days[Math.floor(slot/3)]+' '+meals[slot%3])
+    if(v>0 && !revisions[i] && modes[slot]==='cook') picks.push(days[Math.floor(slot/3)]+' '+meals[slot%3])
   }
   $('previous').hidden=!picks.length
   $('previous').textContent='Your old device-only picks: '+picks.join(', ')+'. Tap those meals below to confirm them for everyone.'
@@ -71,7 +80,7 @@ form.onsubmit=async e=>{
   }catch(err){
     credentials=null
     $('error').textContent=err.message==='denied'?
-      'Check your trip PIN and exact name, including capitals and one space, like John Doe.':
+      'Check your first name and trip PIN. Capitalization doesn’t matter.':
       'Could not reach the schedule. Try again.'
     if(location.hostname.endsWith('.github.io') && err.message!=='denied'){
       const link=document.createElement('a')
@@ -95,16 +104,29 @@ function render(){
     const buttons=meals.map((meal,m)=>{
       const slot=d*3+m
       const cooks=first.filter((_,p)=>data[p*12+slot]>0)
-      if(cooks.length)covered++
+      const mode=modes[slot]
+      const when=day+' '+(d+7)+' '+meal
+      if(cooks.length || mode!=='cook')covered++
       const mine=cooks.includes(first[me])
-      return `<button data-slot="${slot}" aria-pressed="${mine}" class="slot ${mine?'mine':''}">${meal}<span>${cooks.join(', ')||'Open'}</span>${mine?'✓ Leave':cooks.length?'+ Join':'+ Sign up'}</button>`
+      const signup=mode==='cook'
+        ? `<button data-slot="${slot}" data-action="cook" aria-pressed="${mine}" class="slot ${mine?'mine':''}">${meal}<span>${cooks.join(', ')||'Open'}</span>${mine?'✓ Leave':cooks.length?'+ Join':'+ Sign up'}</button>`
+        : `<div class="slot ${mode}"><b>${meal}</b><span>${mode==='out'?'Eating out':'Everyone handles their own food'}</span></div>`
+      const switches=Object.entries(labels).map(([key,label])=>
+        `<button role="switch" aria-checked="${mode===key}" aria-label="${label} · ${when}" class="switch ${mode===key?key:''}" data-slot="${slot}" data-action="${key}">${label}</button>`
+      ).join('')
+      return `<div class="meal" role="group" aria-label="${when}">${signup}${switches}</div>`
     })
     return '<div><h3>'+day+' '+(d+7)+'</h3>'+buttons.join('')+'</div>'
   }).join('')
   $('count').textContent=covered+' of 12 meals covered · '+(covered===12?'Time for the lazy river!':'Team up or take a meal solo.')
   $('chart').innerHTML='<div></div>'+days.map((d,i)=>'<b style="grid-column:span 3">'+d+' '+(7+i)+'</b>').join('')+
     '<div></div>'+'BLDBLDBLDBLD'.split('').map(x=>'<div>'+x+'</div>').join('')+
+    '<strong>Plan</strong>'+modes.map((mode,i)=>{
+      const label=days[Math.floor(i/3)]+' '+meals[i%3]+' · '+(labels[mode]||'Group cooking')
+      return `<i class="plan ${mode}" role="img" aria-label="${label}" title="${label}">${mode==='out'?'E':mode==='own'?'O':'·'}</i>`
+    }).join('')+
     first.map((person,p)=>'<strong>'+person+'</strong>'+data.slice(p*12,p*12+12).map((v,i)=>{
+      if(modes[i]!=='cook') return '<i class="paused" aria-hidden="true"></i>'
       const label=person+' · '+days[Math.floor(i/3)]+' '+meals[i%3]+(v>0?' · Cooking':' · Free')
       return `<i role="img" aria-label="${label}" title="${label}" class="${v>0?'on':''}" style="--bar:hsl(${p*49} 80% 65%)"></i>`
     }).join('')).join('')
@@ -114,13 +136,17 @@ $('grid').onclick=async e=>{
   const button=e.target.closest('button')
   if(!button || saving)return
   const slot=Number(button.dataset.slot)
-  const cooking=button.getAttribute('aria-pressed')!=='true'
+  const action=button.dataset.action
+  const isSignup=action==='cook'
+  const fields=isSignup
+    ? {slot,cooking:button.getAttribute('aria-pressed')!=='true',revision:revisions[me*12+slot]}
+    : {slot,mode:modes[slot]===action?'cook':action,revision:planRevisions[slot]}
   saving=true
   $('sync').textContent='Saving…'
   $('status').textContent=''
-  for(const b of document.querySelectorAll('.slot')) b.disabled=true
+  for(const b of document.querySelectorAll('#grid button')) b.disabled=true
   try{
-    const sheet=await request('set',{slot,cooking,revision:revisions[me*12+slot]})
+    const sheet=await request(isSignup?'set':'plan',fields)
     apply(sheet)
     if(sheet.conflict) $('sync').textContent='Someone changed this pick. Review the latest schedule and try again.'
   }catch{
@@ -128,8 +154,8 @@ $('grid').onclick=async e=>{
     $('status').textContent='Check your meal once the schedule reconnects.'
   }finally{
     saving=false
-    for(const b of document.querySelectorAll('.slot')) b.disabled=false
-    document.querySelector('[data-slot="'+slot+'"]').focus({preventScroll:true})
+    for(const b of document.querySelectorAll('#grid button')) b.disabled=false
+    document.querySelector(`[data-slot="${slot}"][data-action="${action}"]`)?.focus({preventScroll:true})
   }
 }
 $('share').onclick=async()=>{
